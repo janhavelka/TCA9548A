@@ -33,7 +33,7 @@
     "url": "https://github.com/janhavelka/TCA9548A.git"
   },
   "license": "MIT",
-  "homepage": "https://www.thymos.cz",
+  "homepage": "https://github.com/janhavelka/TCA9548A",
   "frameworks": "*",
   "platforms": "*",
   "headers": [
