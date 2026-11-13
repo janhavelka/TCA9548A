@@ -138,6 +138,7 @@ Entries describe changes relative to the previous release.
 
 ### Changed
 
+- Unified author, copyright and contact metadata: THYMOS Solution s.r.o., Jan Havelka, info@thymos.cz.
 - Simplified the private transport implementation and made `recover()` an
   alias of `disableAll()`, preserving the existing single tracked `0x00` write.
   Published 1.x compatibility helpers and constants remain available.

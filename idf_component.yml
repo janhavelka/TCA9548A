@@ -6,7 +6,7 @@ repository: "https://github.com/janhavelka/TCA9548A.git"
 documentation: "https://github.com/janhavelka/TCA9548A#readme"
 issues: "https://github.com/janhavelka/TCA9548A/issues"
 maintainers:
-  - "Jan Havelka <info@thymos.cz>"
+  - "Jan Havelka (THYMOS Solution s.r.o.) <info@thymos.cz>"
 tags:
   - tca9548a
   - i2c
