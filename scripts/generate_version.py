@@ -2,7 +2,15 @@
 """Synchronize generated version fields and Doxygen from library.json.
 
 Default behavior:
-- when run by PlatformIO as an extra script: sync generated outputs if needed
+- as a PlatformIO ``pre:`` extra script: sync generated outputs if needed
+- as a PlatformIO ``post:`` extra script: add the Git identity defines
+  (TCA9548A_GIT_COMMIT, TCA9548A_GIT_STATUS) to the project-source environment
+  only. The framework and libraries keep identical flags, so PlatformIO reuses
+  their objects instead of recompiling them whenever the commit or clean/dirty
+  state changes. List the script in both phases:
+      extra_scripts = pre:scripts/generate_version.py, post:scripts/generate_version.py
+  Without the ``post:`` entry, the ``pre:`` run falls back to the global
+  environment, which works but recompiles the framework on identity changes.
 - when run standalone: sync generated outputs if needed
 
 Standalone commands:
@@ -30,11 +38,21 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 ENV = None
+PROJENV = None
 try:
     Import("env")  # type: ignore[name-defined]  # PlatformIO / SCons built-in
     ENV = env  # type: ignore[name-defined]
 except Exception:
     ENV = None
+
+if ENV is not None:
+    try:
+        # PlatformIO exports projenv once the project builder exists, so only
+        # post: scripts see it. SCons raises UserError before that.
+        Import("projenv")  # type: ignore[name-defined]
+        PROJENV = projenv  # type: ignore[name-defined]
+    except Exception:  # pylint: disable=broad-except
+        PROJENV = None
 
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 DOXYGEN_PROJECT_NUMBER_RE = re.compile(
@@ -122,6 +140,27 @@ def _git_identity(project_root: Path) -> Tuple[str, str]:
         return commit, "dirty" if changes else "clean"
     except (OSError, subprocess.SubprocessError):
         return "unknown", "unknown"
+
+
+def _post_phase_configured() -> bool:
+    if ENV is None:
+        return False
+    scripts = ENV.GetProjectOption("extra_scripts", [])
+    if isinstance(scripts, str):
+        scripts = [scripts]
+    for entry in scripts:
+        entry = str(entry).strip().replace("\\", "/")
+        if entry.startswith("post:") and entry.endswith("/generate_version.py"):
+            return True
+    return False
+
+
+def _append_git_identity_defines(target_env, project_root: Path) -> None:
+    commit, state = _git_identity(project_root)
+    target_env.Append(CPPDEFINES=[
+        ("TCA9548A_GIT_COMMIT", '\\"' + commit + '\\"'),
+        ("TCA9548A_GIT_STATUS", '\\"' + state + '\\"'),
+    ])
 
 
 def _render_version_header(namespace: str, version: str) -> str:
@@ -297,12 +336,6 @@ def main(args: List[str]) -> int:
 
     if not args:
         _sync_outputs(project_root, check_only=False, quiet=True)
-        if ENV is not None:
-            commit, state = _git_identity(project_root)
-            ENV.Append(CPPDEFINES=[
-                ("TCA9548A_GIT_COMMIT", '\\"' + commit + '\\"'),
-                ("TCA9548A_GIT_STATUS", '\\"' + state + '\\"'),
-            ])
         return 0
 
     command = args[0]
@@ -349,6 +382,17 @@ def main(args: List[str]) -> int:
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
 
-result = main([])
-if result != 0:
-    raise SystemExit(result)
+if PROJENV is not None:
+    _append_git_identity_defines(PROJENV, _resolve_project_root())
+else:
+    result = main([])
+    if result != 0:
+        raise SystemExit(result)
+    if ENV is not None and not _post_phase_configured():
+        print(
+            "generate_version.py: no post: entry in extra_scripts; the Git "
+            "identity goes to the global environment and forces framework "
+            "rebuilds when it changes",
+            file=sys.stderr,
+        )
+        _append_git_identity_defines(ENV, _resolve_project_root())

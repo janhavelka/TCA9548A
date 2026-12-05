@@ -74,6 +74,10 @@ Entries describe changes relative to the previous release.
 
 ### Fixed
 
+- Stop recompiling the Arduino framework after each commit or clean/dirty
+  change: `generate_version.py` also runs as a `post:` script and adds the Git
+  identity to project sources only. Without the `post:` entry it warns and
+  keeps the old global defines.
 - Mixed stress now visits all eight channels instead of only channels 0 and 4.
   Cancellation and failures preserve both primary and verified cleanup results.
 - Address-only begin preflight avoids a failed receive on an absent default
