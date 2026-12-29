@@ -2,9 +2,9 @@
 
 ## Datasheet review
 
-The 2026-10-03 protocol and constants review used the Texas Instruments
-TCA9548A datasheet SCPS207H (Rev. H, September 2024). The 2026-12-29
-timing and interface review confirmed the same revision (section 10).
+The protocol, timing and interface references below use the Texas Instruments
+[TCA9548A datasheet SCPS207H](https://www.ti.com/lit/pdf/SCPS207) (Rev. H,
+September 2024), confirmed against section 10 on 2026-12-29.
 
 - the strap-selected 7-bit address range is `0x70` through `0x77`;
 - the device has one 8-bit control byte and no register-address phase;
@@ -30,121 +30,31 @@ control-byte read alone cannot identify the part. General-call handling,
 software reset, dynamic address strap resampling and ACK behavior during
 RESET or below the POR threshold are undocumented.
 
-Primary source: [TI TCA9548A datasheet SCPS207H](https://www.ti.com/lit/ds/symlink/tca9548a.pdf).
-
 ## Automated evidence
 
-The native driver test suite in `test/test_driver/test_driver.cpp` covers:
+Use the [CI run](https://github.com/janhavelka/TCA9548A/actions/workflows/ci.yml)
+for the **exact commit** under review. The [local validation commands](../CONTRIBUTING.md#local-validation)
+require a full checkout. The following checks establish software behavior.
 
-- exact transaction shape: address, one-byte write payload, read-only
-  control-byte read with a null transmit buffer, timeout propagation;
-- every strap address and every one of the 256 control masks;
-- output assignment only on success and distinct mapping of every transport
-  error;
-- cache provenance after successful and ambiguous writes and reads, probe,
-  RESET, and explicit invalidation;
-- lifecycle: bound-but-failed `begin()`, rebind rejection, bus-silent `end()`,
-  lifetime counters surviving rebind;
-- `tick()` performs no I/O or RESET and preserves settings, mask evidence,
-  health counters, timestamps, and last error across lifecycle states,
-  including a failed initial binding;
-- passive health transitions, consecutive-failure saturation, and timestamp wrap,
-  including failures before the first tracked success keeping `UNINIT`, an
-  `offlineThreshold` of 1 reaching `OFFLINE` without a `DEGRADED` step, and a
-  missing `nowMs` hook leaving both timestamps at zero;
-- `recover()` and `hardReset()` bounds: one callback each, no retry, no route
-  restore, exact-zero verification, the callback result domain, and the tracked
-  verification read that leaves `state()` at `READY` on a mismatch;
-- allocation-free enum names, including invalid casts, and the bus-silent
-  settings snapshot.
+| Check | Coverage |
+| --- | --- |
+| `native` | All eight addresses and 256 masks, single-byte transfers, timeout propagation, failed reads and ambiguous writes, RESET, health, rebinding and multiple instances on a shared owner |
+| `native_cli_commands` | Shared handlers with a recording controller, address preflight, staged settings, scan results, cancellation, restoration, stress, soak and receive-fault handling |
+| `native_cli`, `native_console` | Fixed buffers, partial input and output, numeric limits, overflow, wrap and loss reporting |
+| `native_transport` | Wire adapter transaction shape, STOP requests, error mapping and short transfers using a test double |
+| Host HIL tests | Parser and framing, deadlines, device-reported identity, route checks, interruption, cleanup, health and console history, artifact creation and error reporting using scripted responses |
+| Build and package checks | C++17 core without Arduino, strict warnings, standalone CMake consumer, archive contents, isolated consumer, Doxygen, version metadata and example contracts |
+| Firmware builds | Arduino on ESP32-S2/S3 and native ESP-IDF 5.4.4 and 5.5.5 on both chips |
 
-The lifetime `uint32_t` counter saturation branches are code-reviewed; the
-suite does not execute billions of transfers to reach them. The tests also
-cover copied configuration with separate borrowed contexts, raw probe across
-UNINIT/DEGRADED/OFFLINE, malformed transport enum values, and preserving caller
-output when a failed read already modified its temporary receive byte.
-Two mux instances sharing one serialized transport are tested for independent
-addresses, health, mask observations, timestamps, and lifecycle.
+The driver suite tests 8-bit consecutive-failure saturation. Saturation of the
+32-bit lifetime counters was checked by inspection. The owner deadline tests
+exercise an example policy. The adapters and controller still need timing
+measurements on the intended hardware.
 
-The default 20 ms timeout is verified at every I2C entry point. A test-only
-owner adapter also exercises deferred `begin()`, a separate 20 ms owner cap,
-remaining-budget clipping, uptime beyond 32 bits and across 64-bit wrap,
-expired work without physical I/O, late successful writes that become timeout
-with unknown mask state, original backend errors, and failed cleanup under a
-separately granted deadline. This proves compatibility with that callback
-policy, not an internal driver scheduler or a real owner's implementation.
-
-The separate `native_cli` suite in `test/test_cli_line_buffer/` tests the
-shared fixed-line accumulator used by both examples without compiling driver
-sources. It covers trimming, CRLF handling, capacity boundaries, discarded
-overlong lines, invalid destination buffers, and recovery on the next command.
-It additionally rejects embedded control bytes and signed/wrapping, overflowing,
-or trailing numeric arguments through the same helper used by both CLIs.
-
-The `native_cli_commands` suite executes the shared command handlers with the
-real core and a test-only controller fixture. Its 40 tests cover staged settings,
-address preflight, all channel operations, detection, physical counter assertions,
-parser rejection, cache/health reporting, exhaustive sweep, all eight mixed-stress
-channels, cancellation, failed restoration, receive-fault retirement, and
-watch/soak deadlines across clock wrap, soak drift including terminal readback,
-topic help, retained detection outcomes, discarding partial console input, and
-bounded bus-silent HIL markers.
-This is software evidence, not a device
-simulator embedded in production code.
-
-The `native_console` suite tests the fixed output queue: partial/zero backend
-writes, wrap, saturation, and preserving a visible loss marker before later
-records or prompts. These tests cannot establish physical USB delivery.
-
-The `native_transport` suite exercises the actual example Wire adapter against
-a test-only recording double: exact one-byte shapes, explicit STOP, independent
-bus context, clock/timeout bounds, ambiguous NACK mapping, short writes,
-failed reads, and preserving output. It cannot validate the real Wire/SDK
-implementation or electrical timing.
-
-Configured CI additionally compiles the core with strict C++17 warnings and no Arduino
-include paths, links/runs a standalone CMake consumer using only the exported
-target's include path and C++17 requirement, builds the Arduino example for ESP32-S2/S3, builds the native
-ESP-IDF example for both targets on SDK versions 5.4.4 and 5.5.5, runs the CLI, ESP-IDF, and hygiene checkers
-plus the HIL parser self-test, and builds the Doxygen documentation with
-warnings as errors. The package checker verifies exported file contents against
-the checkout, rejects unexpected files, and builds and runs an isolated native
-consumer of the archive. Each CI job checks for tracked and untracked changes
-after validation. The commands are listed in
-[CONTRIBUTING.md](../CONTRIBUTING.md).
-
-`tools/test_tca9548a_hil.py` adds host regression tests for strict result parsing,
-serial prompt/deadline handling, route isolation, mask sweep, cleanup, and
-argument rejection. It also covers oversized numeric fields, extracting masks
-and addresses only from validated records, transcript failures, and reporting
-route checks that never ran. Configuration checks require exactly one valid reported
-I2C timeout, a bound initialized driver, matching snapshot, and a usable
-controller. Scan must contain the configured mux; stress must provide nonzero
-transfer evidence. Tests cover serial control-line setup before open, required
-firmware identity, rejection of contradictory summaries, actual startup/reset
-banners, completed discovery evidence, console loss and counter saturation,
-complete eight-round soak batches, empty coverage and cleanup after lost framing.
-It also covers input cancellation, fresh response markers, absolute command
-deadlines, partial responses on serial failure, complete health history, and
-read-modify-write controls. `tools/test_hil_artifacts.py` tests evidence-file
-reservation, JSON/manifest integrity, exact invocation metadata, and output
-failures without device access.
-The timeout is
-recorded in the result notes; this is not a timing
-measurement. These use scripted responses and are not hardware evidence.
-
-Local validation on 2026-10-11 passed 47 driver, 3 line/parser, 40 executed
-CLI-command, 6 console-queue, and 7 Wire-adapter tests (103 total), plus 101 Python HIL regressions.
-The framework-neutral build, standalone CMake consumer/CTest, both Arduino
-builds, Doxygen, repository contracts, and packed-archive consumer are checked
-for this change. Check the CI run attached to the exact commit for all four
-native ESP-IDF target/SDK builds; `idf.py` is unavailable locally. No live
-fixture was accessed and no physical qualification result is implied.
-
-For the Windows Arduino builds, the installed compiler's directory
-`%USERPROFILE%\.platformio\packages\toolchain-xtensa-esp-elf\bin` had to be
-added to the build process's PATH. The existing managed Core and toolchain
-were used; no system-wide PATH change or new installation was made.
+The [functional audit](https://github.com/janhavelka/TCA9548A/blob/38d6472ead7f82da48a894dde949c5a71e912416/docs/functional-audit-2026-12-25.md)
+and [follow-up review](https://github.com/janhavelka/TCA9548A/blob/9d91c6d641016a9954d3041fee93063b2375ff03/docs/audit-review-2026-12-29.md)
+describe earlier revisions. The [changelog](../CHANGELOG.md#unreleased)
+records the subsequent documentation and checker fixes.
 
 ## Live HIL Procedure
 
@@ -165,12 +75,12 @@ were used; no system-wide PATH change or new installation was made.
    python tools/tca9548a_hil.py --port COM8 --address 0x70 --output-dir .pio/hil --fixture-note "PCB revision, MCU, RESET GPIO, rails, pull-ups, targets and flashed binary identity"
    ```
 
-   This checks complete command responses, healthy READY state, all eight
-   possible mux addresses, configured target ACK, console loss, scan errors,
+   This checks complete command responses, healthy READY state, discovery
+   across the eight possible mux addresses, configured target ACK, console loss, scan errors,
    parser behavior, every one-hot control mask, arbitrary mask `0xA5`, recovery,
    enable/disable read-modify-write operations and verified entry-mask
-   restoration. RESET must clear a verified `0x01` seed, so an unwired pin
-   cannot pass merely because the device was already all-off.
+   restoration. RESET must clear a verified `0x01` seed. Confirm the pulse
+   on the actual pin as described below.
 4. To check physical route visibility, declare every occurrence of the selected
    downstream fixture addresses, for example:
 
@@ -183,6 +93,11 @@ were used; no system-wide PATH change or new installation was made.
    absent again all-off. Upstream devices must remain visible. Shared addresses
    across isolated branches are supported; this checks reachability, not target
    identity or payload correctness. The pinned SDK's probes run at 100 kHz.
+   This option adds checks to the run. The simultaneous masks in step 3
+   still apply. The two example targets at `0x48` must stay isolated from
+   each other. Do not combine this wiring with the exhaustive sweep,
+   1,000-round mixed stress or host soak. Even `stress_mix 8` selects
+   `0xEF`, which connects both channels 0 and 1.
 5. On a fixture allowing **all channel combinations**, add `--sweep-masks` to
    write/read all 256 control bytes. The sweep and route checks capture and
    restore the entry mask, including on failures while serial framing remains
@@ -224,20 +139,22 @@ failure fails the run even after recovery. Saturated failure counts cannot prove
 an error-free interval and are rejected.
 
 `--output-dir` creates a unique child directory with `report.md`, `results.json`,
-`transcript.log`, and `manifest.json`. The JSON records exact arguments, start/end
-host provenance, full firmware version response, per-step evidence and an overall
+`manifest.json` and, for live runs, `transcript.log`. The JSON records exact
+arguments, start/end host provenance, the firmware version response when
+available, per-step evidence and an overall
 status separate from process exit. A bundle is complete only when its manifest
 exists and all recorded hashes match. The manifest hashes the runner and artifacts;
 these hashes detect changes but do not authenticate a device. Dry runs write no
-serial transcript and remain NOT_RUN hardware evidence. Existing `--report` and
-`--transcript` options remain available separately; all output paths are checked
-before opening serial and existing files are never overwritten. Artifact I/O,
+serial transcript and leave hardware results at `NOT_RUN`. For individual files,
+use `--report` and/or `--transcript` without `--output-dir`. The runner checks
+output paths before opening serial and never overwrites existing files. Artifact I/O,
 serial admission, synchronization, interruption, and serial-close failures are fatal even with
 `--allow-not-run`. Without output options, results
 are displayed without persisted evidence.
 
 Reports record host checkout identity separately from runtime version output.
-`--target-env` is an operator-supplied label, not a verified firmware identity.
+The Markdown report records the runner invocation. Its optional
+`--target-env` label defaults to `unspecified` and cannot verify firmware identity.
 Both firmware builds refresh their full Git identity on each build. Add
 `--expect-commit <full-40-character-SHA> --require-clean` to reject missing,
 wrong, dirty, or unknown reported firmware identity. These checks compare

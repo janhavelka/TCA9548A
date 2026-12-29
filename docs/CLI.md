@@ -1,14 +1,16 @@
 # Bring-up CLI and long runs
 
 Both maintained firmware examples compile `examples/common/Tca9548aCli.cpp`.
-This is example glue, separate from the portable driver. Type `help` for the
-grouped command list and aliases. Use `help common`, `help connection`,
-`help configuration`, `help switch`, `help diagnostics`, or `help quickstart`
-for a smaller task-specific view; `help all` prints everything.
-Commands accept CR or LF; maximum length is
-127 bytes. Bad control bytes and overlong lines discard the entire line.
-Numbers accept decimal, `0x` hexadecimal, and leading-zero octal; signs,
-overflow, trailing text, extra arguments, and out-of-range values are rejected.
+This is example glue, separate from the portable driver. Type `help` or
+`help all` for the grouped command list and aliases. Use `help common`,
+`help connection`, `help configuration`, `help switch` or `help diagnostics`
+for one group. `help quickstart` prints a separate walkthrough.
+
+End each command with CR or LF. The CLI accepts up to 127 bytes and four
+tokens, including the command name. Spaces and tabs separate tokens. Invalid
+control bytes and overlong lines discard the entire line. Numeric arguments
+accept decimal, `0x` hexadecimal and leading-zero octal. The parser rejects
+signs, overflow, trailing text, extra arguments and out-of-range values.
 
 ## Connection and detection
 
@@ -19,10 +21,18 @@ target-specific `sdkconfig.defaults` files with secondary console output off.
 An existing `sdkconfig` takes precedence: verify the console choice in
 `idf.py menuconfig` when upgrading an existing build directory.
 
-Startup does not wait for a terminal. It probes the configured address, binds
-the driver, then writes and verifies all-off. Opening a terminal later may
-miss the banner; send `version` and `help` again. Before `begin`, an address
-NACK leaves the driver unbound and does not attempt a control-byte receive.
+Before booting, verify the configured address against the board straps and
+check for address conflicts. Startup does not wait for a terminal and can
+write to the device at that address. Both startup and the CLI `begin`
+command probe the configured address before calling the driver's `begin()`.
+An address NACK leaves the driver unbound and skips the control-byte read.
+Once bound, the CLI attempts to disable all channels and verify zero.
+Check both the `begin` and `startup safe-off` results. A failed presence read
+can leave the driver bound with controller access disabled.
+
+If you missed the banner, use `version`, `cfg` and `health`. To change the
+address, first use `off` and `verify 0` on a working, bound mux. Then use
+the following sequence, replacing `0x72` with the actual strap address.
 
 ```text
 color off
@@ -39,21 +49,19 @@ cfg
 health
 ```
 
-Replace `0x72` with the actual strap address. `detect`/`discover` performs eight
-address-only probes, `0x70` through `0x77`, without selecting channels. ACKs are
-candidates: the chip has no identity register. These are addresses visible
-through the current routing; external wiring and known fixture contents must
-establish identity. Detection never automatically binds or changes routing.
-Settings change only while ended and idle. `end` itself performs no I2C and
-does not disable channels. Use `off` then `verify 0` before releasing a route.
+`detect`/`discover` probes `0x70` through `0x77` without binding or changing
+routing. An ACK identifies a reachable address only. The mux has no identity
+register, so check the wiring and fixture contents. Change `addr`, `timeout`,
+`resettimeout` and `offline` only while unbound and idle. `end` performs no
+I2C and leaves the hardware mask unchanged.
 
-`scan` reads and prints the active mask, then probes the 112 non-reserved
-addresses. Use `select N` before `scan` to isolate one branch. Neither scan nor
-discovery treats a timeout or bus error as proof of absence. A transport error
-stops the scan; a NACK simply advances to the next address.
-`stats` retains the candidate list and tested/ACK/absent/error counts, including
-whether the configured address was acknowledged, absent, failed, or never
-tested. It records the address at session start, even after a settings change.
+`scan` reads and prints the active mask, then probes up to 112 non-reserved
+addresses (`0x08` through `0x77`). Use `select N` before `scan` to isolate
+one branch. Both scan and discovery advance past an address NACK and stop
+on other transport errors.
+`stats` reports counts for all addresses tested during the scan or discovery.
+The retained candidate list covers only `0x70` through `0x77`. The target ACK
+result refers to the address at session start, even after a settings change.
 
 ## Direct access and transfer assertions
 
@@ -63,14 +71,16 @@ tested. It records the address at session start, even after a settings change.
 | Change one bit | `enable 2`, `disable 2` | Fresh read, modify one bit, then write; never write after a failed read |
 | Verify | `verify 0xA5`, `verify` | Compare live byte with an explicit value or the known cached value |
 | Recovery | `recover`, `reset` | One all-off write, or configured hardware RESET plus exact-zero verification |
-| Cached diagnostics | `cfg`, `health`, `bus`, `console`, `diag` | Settings, health including full last error, board identity, console backlog and loss counters |
+| Cached diagnostics | `cfg`, `health`, `bus`, `console`, `diag` | Settings, health and mask observation, bus pins and clock, console backlog and loss. `diag` prints these plus `version` |
 | Cache invalidation | `invalidate` | Mark route knowledge unknown without bus access |
 | Raw probe | `probe` | Read control byte without changing tracked health |
 
-Physical counters include reads, writes and address probes, even NACKs during
-a scan. Rejected calls that never reach the controller do not count. They are
-separate from the driver's lifetime health counters. For example, on a bound,
-healthy fixture:
+Transfer counters record adapter attempts, including address probes that
+receive a NACK. They exclude GPIO pulses and calls refused because the
+controller is unavailable. Use them separately from the driver's lifetime
+health counters. A logic analyzer is needed to verify actual bus activity.
+On a bound, healthy fixture, the following sequence expects three successful
+transfers between the two assertions.
 
 ```text
 xfer_reset
@@ -95,16 +105,16 @@ without their own Git checkout report unknown source identity.
 
 ## Diagnostic sessions
 
-| Command | Work bound | Final routing |
+| Command | Work on a successful run | Routing on success |
 | --- | --- | --- |
-| `hil parser` / `hil dry` | Parser/type checks; no I2C | Unchanged |
+| `hil` / `hil dry` / `hil parser` | Type, address and version checks. `parser` also tests argument and line parsing. No I2C | Unchanged |
 | `hilmark token` | Echo 1..32 ASCII letters/digits/underscore/hyphen for host framing; no I2C | Unchanged |
 | `selftest` / `hil run` | All eight one-hot masks, `0xA5`, raw probe, recovery | Capture and verify restoration of entry mask |
 | `hil run reset` | Above plus RESET from verified `0x01` seed | Restore entry mask |
 | `sweep` | 256 mask writes/readbacks, entry read and restoration | Restore entry mask |
 | `stress N` | `N` one-hot writes/readbacks, then two cleanup calls | Verify all-off |
 | `stress_mix N` | `N` rounds of seven calls: one-hot, arbitrary mask, raw probe, recovery and readbacks; two cleanup calls | Verify all-off |
-| `watch N interval_ms` | `N` reads spaced by interval, first immediately | Unchanged |
+| `watch N interval_ms` | `N` reads spaced by interval, first on the next CLI tick | Unchanged |
 | `soak seconds` | Capture the current byte, verify it once per second and at the deadline | Unchanged; drift fails the session |
 
 Stress defaults to 100 rounds and caps at 1,000. Watch defaults to 20 reads at
@@ -114,14 +124,20 @@ verified rounds, not merely attempted calls. Mixed stress visits every channel
 when `N >= 8`. The session transfer counts remain useful after lifetime health
 counters saturate.
 
-Scan, discovery, sweep, stress, watch, and soak schedule at most one I2C
-primitive per loop. `stats`, `health`, `version`, `help`, and `stop` remain
-available; competing bus mutations return BUSY. `stop`/`cancel` schedules only
-the required cleanup. The prompt returns when completion/cleanup finishes.
-`stats`/`result` retains the primary failure and cleanup outcome separately;
-`stats reset` clears this evidence only while idle. Self-test and HIL mask
-checks are finite synchronous procedures; they do not accept cancellation
-mid-command.
+Scan, discovery, sweep, stress, watch and soak schedule at most one I2C
+primitive per loop. `stats`, `health`, `version`, `help` and `stop` remain
+available during a run. Competing bus operations return BUSY.
+`stop`/`cancel` ends the work and allows required cleanup to finish. The
+prompt returns after completion or cleanup. `stats`/`result` shows the current
+or last cooperative session. A new session replaces this evidence, and
+`stats reset` clears it while idle. Self-test and HIL commands run
+synchronously, report their own results and cannot be cancelled mid-command.
+
+On failure or cancellation, stress attempts verified all-off. Sweep attempts
+restoration only after capturing the entry mask. The live HIL and self-test
+commands also attempt restoration after capture, even if a later check fails.
+Check cleanup separately from the original failure. If cleanup fails, establish
+the actual routing before any further downstream access.
 
 At the default 20 ms transfer timeout, 1,000 mixed rounds have 7,002 callback
 budgets totaling 140.04 s, plus scheduler and console overhead. The native
@@ -132,10 +148,13 @@ Neither configured timeout is a measured controller wall-clock guarantee.
 
 ## Fixture and USB endurance procedure
 
-Only run mask tests where their channel combinations are electrically safe.
-Use `stress` for one-hot-only fixtures; arbitrary-mask HIL/mixed stress and
-`sweep` can connect conflicting downstream addresses. Configure and wire RESET
-before claiming RESET coverage. Follow the [live HIL procedure](VALIDATION_STATUS.md#live-hil-procedure)
+Check the combined electrical load and address conflicts before selecting
+multiple channels. Use `stress` for fixtures that allow only one branch at a
+time. `selftest` and `hil run` select `0xA5`. Even a short `stress_mix 8`
+connects multiple branches, including channels 0 and 1 together. `sweep`
+and `stress_mix 1000` each exercise all 256 masks. Configure and wire
+RESET before claiming RESET coverage. Follow the
+[live HIL procedure](VALIDATION_STATUS.md#live-hil-procedure)
 for recorded route-isolation, exhaustive mask, stress, and host soak checks.
 
 1. Record `version`, `cfg`, `health`, `console`, and `xfer_stats` on each supported board
@@ -155,15 +174,18 @@ for recorded route-isolation, exhaustive mask, stress, and host soak checks.
    A newline alone can execute buffered input. Require continued execution,
    valid retained results, and no watchdog reset. Also test a host that stops
    reading output. A fixed 8 KiB output queue drains at most 64 bytes per loop
-   through zero-wait backend calls. Overflow records a visible
-   `CONSOLE_OUTPUT_LOST` error and counts lost bytes/messages; it must fail a
-   recorded run. Accepted SDK bytes do not prove delivery to the terminal.
+   using zero-wait sends or endpoint readiness checks. Overflow counts lost
+   bytes and messages and queues a `CONSOLE_OUTPUT_LOST` marker when space
+   becomes available. Any such loss fails a recorded run. Accepted SDK
+   bytes do not prove delivery to the terminal.
 5. Repeat a quiet (`verbose off`) long run with transcript capture. Re-run
    `console` afterwards to inspect output-loss evidence. Keep the host awake,
    prevent USB selective suspend for the fixture port during this test, and
    close other monitors. Do not change machine-wide power settings blindly.
 
-Send one command at a time and wait for its prompt; input queues are finite.
+Send one command at a time. Wait for the prompt before starting another
+operation. During a cooperative session you can request `stats` or send
+`stop` without waiting for a prompt.
 On an observable disconnect, the adapters discard partial commands and queued
 input through the next terminator. Arduino S2 also handles RX overflow events.
 `console` reports whether RX overflow reporting is supported: native S2 and

@@ -1,10 +1,8 @@
 # Hardware Notes
 
-These notes preserve the driver-relevant facts from the original chip
-documentation extracts without keeping local copies of vendor PDFs. They were
-rechecked on 2026-10-03 against TI datasheet SCPS207H (Rev. H, September 2024); production
-hardware must still be reviewed against the latest vendor revision and the
-actual board voltage, pull-ups, wiring, and device population.
+Section numbers refer to the [TI TCA9548A datasheet, SCPS207H](https://www.ti.com/lit/pdf/SCPS207)
+(Rev. H, September 2024). Check the latest revision and qualify the actual
+board voltage, pull-ups, wiring and device population before deployment.
 
 ## Device Model
 
@@ -18,12 +16,10 @@ actual board voltage, pull-ups, wiring, and device population.
   mux must have a distinct address. This is not a global driver-instance limit.
 - Address pins must be tied directly to `VCC` or `GND`; do not leave them
   floating.
-- The pass gates are transparent, so the mux answers at its own strapped
-  address on every enabled channel as well. No downstream target visible on an
-  enabled channel may use that address. Common occupants of `0x70` through
-  `0x77` are other PCA954x/TCA954x muxes, HT16K33 LED drivers, SHTC3 (`0x70`),
-  the PCA9685 All-Call address (`0x70`, enabled by default), and
-  BMx280/BME680/MS56xx barometers (`0x76`/`0x77`).
+- No target on an enabled branch may share the mux's strapped address.
+  Include group addresses when checking for collisions. For example, the
+  [PCA9685](https://www.nxp.com/docs/en/data-sheet/PCA9685.pdf#page=8)
+  enables its All Call address `0x70` by default (Rev. 4, section 7.1.2).
 
 ## Control Register
 
@@ -91,10 +87,9 @@ actual board voltage, pull-ups, wiring, and device population.
 
 ## Bus Electrical Rules
 
-- Supported bus modes are Standard-mode and Fast-mode only, 0 kHz to 400 kHz.
-  There is no minimum clock and no internal transaction time-out, so the device
-  will not free a hung transaction by itself; RESET and POR are the documented
-  recovery paths.
+- Section 5.6 specifies clock frequencies down to 0 kHz. The datasheet gives
+  no automatic transaction timeout to rely on for a hung bus. Set a finite
+  controller timeout and plan for hardware RESET or power cycling.
 - The controller/transport must observe the datasheet section 5.6 timing
   limits, including these minimum intervals between transactions:
 
@@ -130,14 +125,9 @@ actual board voltage, pull-ups, wiring, and device population.
 - Keep the total connected capacitance of each bus line within 400 pF,
   including upstream wiring and every enabled branch. This is not a separate
   400 pF allowance for each simultaneously enabled segment.
-- Enabling multiple channels at the same time combines the capacitance of all
-  enabled downstream buses as seen by the upstream controller.
-- Enabling several channels also parallels their pull-ups: the total `IOL` the
-  controller must sink is the sum of the currents through every enabled
-  segment's `Rp`, so size `Rp(min)` for the worst-case combination rather than
-  for one channel.
-- A rough early estimate is 10 pF to 15 pF per attached I2C target, plus wiring,
-  connector, trace, and switch capacitance.
+- Every device driving a line low must sink current from the connected
+  pull-ups. Check the combined current and low voltage at both ends of the
+  switch for the worst permitted channel combination (section 8.2.2).
 - Datasheet off-capacitance is 20 pF typical and 28 pF maximum on upstream
   `SCL`/`SDA`, and 5.5 pF typical and 7.5 pF maximum on each disabled
   downstream `SCn`/`SDn` pin.
@@ -156,9 +146,14 @@ actual board voltage, pull-ups, wiring, and device population.
   downstream connection.
 - In cascaded mux trees, enable paths top-down and keep TCA9548A addresses
   unique across the visible bus segment.
-- Do not place current-source I2C buffers such as `TCA9509` or `TCA9800` in
-  series with TCA9548A switch channels. TI app notes call this topology
-  incompatible with pass-FET switch resistance and buffer low-level detection.
+- Check which side of a buffer faces the switch. Keep external pull-ups,
+  including those reachable through an enabled switch, off the
+  [TCA9800 B-side](https://www.ti.com/lit/ds/symlink/tca9800.pdf#page=17)
+  (SCPS264B section 10.1.2.1, Figures 15–16). For the
+  [TCA9509 A-side](https://www.ti.com/lit/ds/symlink/tca9509.pdf#page=12),
+  verify the pull-down meets `VILC` with the internal current source,
+  switch resistance and all enabled pull-ups (SCPS225E sections 7.3.2 and
+  8.2.2.2).
 - If a downstream branch has many devices or long wiring, use repeaters only
   after checking capacitance, rise time, and repeater propagation delay for the
   chosen clock speed.
@@ -177,9 +172,9 @@ different pin numbering. Include local supply bypassing and review the
 package's exposed-pad assembly requirements against the vendor drawing.
 Keep address straps fixed and accessible for inspection. Populate external
 pull-ups on each used segment and budget the worst permitted channel mask.
-Duplicate downstream addresses require one-hot routing; arbitrary-mask HIL
-and mixed stress require a fixture on which every exercised combination is
-electrically and logically safe.
+Never enable two branches sharing a target address at the same time.
+Arbitrary-mask HIL and mixed stress require a fixture on which every
+exercised combination is electrically and logically safe.
 
 ## Hot Swap And I3C Caveats
 
@@ -189,13 +184,10 @@ electrically and logically safe.
   downstream target holding SDA or SCL low.
 - For hot-swap systems, prefer presence detection before enabling a channel, and
   stagger connectors so ground mates first, then power, then SDA/SCL.
-- TCA9548A can segment legacy I2C devices away from a mixed I3C bus, but its
-  off-capacitance is significant against the tighter I3C capacitance budget.
-  Keep downstream channels disabled during I3C traffic unless the design has
-  explicitly budgeted the loading.
-- TI app notes call out a 50 ns deglitch filter on TCA954xA switches for
-  mixed-bus use, but I3C has a much tighter 50 pF total capacitance budget; the
-  TCA9548A upstream off-capacitance alone is about 20 pF.
+- On a shared I3C bus, disable all downstream channels during I3C traffic
+  as TI recommends in SCPA067 Table 1. The note lists a 50 ns filter on
+  SDA and SCL. Include the switch's upstream off-capacitance (20 pF typical,
+  28 pF maximum per line) in the bus budget even with all channels off.
 
 ## Behaviors Not Promised By This Library
 
@@ -213,15 +205,10 @@ The datasheet leaves these behaviors undocumented.
 
 ## Source References
 
-- [TI TCA9548A datasheet, SCPS207H (Rev. H)](https://www.ti.com/lit/ds/symlink/tca9548a.pdf).
 - [TI SCPA063, "How to Debug I2C"](https://www.ti.com/lit/pdf/SCPA063) (STOP
   requirement for TI I2C switches, RESET biasing).
 - [NXP UM10204, "I2C-bus specification and user manual"](https://www.nxp.com/docs/en/user-guide/UM10204.pdf)
   (reserved addresses, bus clear).
 - [TI SCPA067, "Best Practices: I2C Devices on an I3C Shared Bus"](https://www.ti.com/lit/pdf/SCPA067).
-- [TI SCAA137, "I2C Dynamic Addressing"](https://www.ti.com/lit/pdf/SCAA137).
-- [TI SSZTC18, "How to Simplify I2C Tree When Connecting Multiple Slaves to an I2C Master"](https://www.ti.com/lit/pdf/SSZTC18).
-- [TI SCPA058A, "I2C Solutions for Hot Swap Applications"](https://www.ti.com/lit/pdf/SCPA058A).
+- [TI SCPA058A, "I2C Solutions for Hot Swap Applications"](https://www.ti.com/lit/pdf/SCPA058).
 - [TI SLVA695, "Maximum Clock Frequency of I2C Bus Using Repeaters"](https://www.ti.com/lit/pdf/SLVA695).
-- [TI SLUAAY3, "PassFET Hang Time with TCA39306 I2C/I3C Level Translator"](https://www.ti.com/lit/pdf/SLUAAY3).
-- [TI SLYT658, "I2C Infographics"](https://www.ti.com/lit/pdf/SLYT658).

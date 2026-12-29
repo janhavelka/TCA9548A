@@ -39,12 +39,11 @@ also enforce the bus-free interval from STOP to the next START: at least
 applies to immediate successive calls and downstream transfers after a mask
 write. The core does not delay or configure controller timing.
 
-Each callback may make at most one physical attempt, must finish within
-`timeoutMs`, and return `OK` or a failure: `NACK_ADDR`, `NACK_DATA`, `TIMEOUT`,
-`BUS`, or `OTHER`, without retrying or collapsing the cause. The driver maps
-that narrow result to public `Status`.
-The timeout is a callback contract, not a preemption mechanism: this synchronous
-driver cannot interrupt a backend that ignores it.
+Each callback must finish within `timeoutMs` and make at most one transfer
+attempt. Return `OK` on success. On failure, preserve the most specific
+outcome the backend reports (`NACK_ADDR`, `NACK_DATA`, `TIMEOUT`, `BUS` or
+`OTHER`). The driver maps this result to public `Status` without retrying.
+The synchronous driver cannot interrupt a backend that ignores its timeout.
 
 On failure, `TransportStatus::detail` is an opaque signed backend diagnostic
 preserved in the mapped public `Status::detail`. Successful callbacks produce
@@ -76,18 +75,23 @@ Allow the full propagation time measured from assertion, including time
 already spent holding RESET low. For other loads, establish the timing
 on the actual board. Finish within `resetTimeoutMs` and return success only
 after RESET is complete and the bus is ready. Return `Err::TIMEOUT` on expiry
-or `Err::RESET_ERROR` for another GPIO/reset failure. `hardReset()` invokes
-the callback once and, only if it succeeds, performs one exact-zero
-verification read. The library never restores the previous mask.
+or `Err::RESET_ERROR` for another GPIO/reset failure. On a bound driver,
+`hardReset()` returns `UNSUPPORTED` if the callback is absent. Otherwise it
+invokes the callback once. On success it reads the control byte once and
+requires exact zero. The library never restores the previous mask.
+
+Both examples request a 1 µs low pulse. Their callbacks reject a zero
+timeout but do not measure elapsed time or sample SDA. Validate the timing
+and bus readiness on the intended board before relying on these adapters.
 
 ## Owner Integration Pattern
 
 Ordinary public hardware operations are synchronous and perform at most one
 transport callback. A simple application may select a route, perform its
 downstream transfer, and restore its idle mask in one synchronous sequence.
-Serialize that entire sequence against any other caller of the bus, not just
-the individual transfers. Check each result, including cleanup. No task,
-queue, fixed transfer budget, or polling cadence is required by the library.
+Serialize the entire sequence against any other caller of the bus. Check
+each result, including cleanup. The library requires a bounded timeout for
+each callback and leaves the scheduling policy to the application.
 
 An application with a cooperative scheduler may instead stage a routed
 operation across polls. One simple policy retains exclusive route ownership
@@ -135,18 +139,19 @@ whole-operation deadline. Explicit settings from 1 to 60000 ms remain valid
 for other transports. An owner's stricter cap must still be enforced even if
 the application supplies a larger library setting.
 
-### Initialization without I/O during binding
+### Deferred initialization
 
-During application binding, store the callbacks and `Config` in the owner or
-device wrapper; do not call `begin()` yet. Once the controller is ready, a
-permitted owner step calls `begin(config)`, which makes exactly one control-byte
-read. The library deliberately does not acquire the bus or defer work itself.
+If setup must be bus-silent, store the callbacks and `Config` in the owner.
+Call `begin(config)` once the controller is ready. On an unbound driver,
+`begin()` validates the configuration, binds and reads the control byte once.
 
-Check `isBound()` after a failed `begin()`. If true, a valid binding was
-retained: a later `readChannelMask()` retries the read and can establish READY.
-Calling `begin()` again would return BUSY; a successful raw `probe()` would
-leave health UNINIT. Validation failures leave the instance unbound and need
-configuration correction before another `begin()`.
+Check `isBound()` after a failed `begin()`. Invalid configuration prevents
+binding and I2C. A failed presence read retains the binding with health
+`UNINIT`. A successful raw `probe()` leaves that state unchanged. If the
+owner permits further I/O, a later `readChannelMask()` can establish `READY`.
+Both example owners require a restart after a receive fault. Calling
+`begin()` on any bound instance returns `BUSY` and preserves its existing
+configuration and state.
 
 Do not treat a successful presence read as all-off. An MCU-only reboot may
 leave the mux powered with an old route. Before normal downstream traffic,
@@ -213,8 +218,8 @@ write leaves the route unknown; reconcile by readback, bounded recovery, or
 external RESET before admitting further downstream traffic. Retain the original
 operation error separately from any cleanup error.
 
-`hardReset()` is a maintenance exception: one RESET callback followed by one
-verification read, with a default combined callback budget of 30 ms. For an
+`hardReset()` can take two steps in one call. The default budgets are 10 ms
+for the RESET callback and 20 ms for the verification read on success. For an
 owner that cannot admit that combined call, invalidate mask evidence **before**
 attempting an externally controlled RESET pulse, then read the mask on a later
 step and check for zero. GPIO failure or a nonzero read is an error. Controller
@@ -228,31 +233,17 @@ wall-clock bound or validate a product's routing implementation.
 
 ## ESP-IDF Adapter Shape
 
-The maintained native example under `examples/espidf_basic/` targets ESP-IDF
-5.4/5.5 and maps one-byte writes to
-`i2c_master_transmit()` and read-only requests to `i2c_master_receive()`. Use
-the callback timeout as the physical-operation cap and map platform outcomes:
+The [native example](../examples/espidf_basic/README.md) targets ESP-IDF
+5.4/5.5. It registers the device outside the timed callbacks and passes the
+requested timeout to `i2c_master_transmit()` for writes and
+`i2c_master_receive()` for reads. For these SDK calls, `ESP_OK` maps to
+`TransportErr::OK`, `ESP_ERR_TIMEOUT` to `TIMEOUT` and other errors to `OTHER`.
+The original error is retained in `TransportStatus::detail`. The adapter
+does not infer which byte was NACKed.
 
-| Platform outcome | `TransportErr` |
-| --- | --- |
-| completed transaction | `OK` |
-| address did not acknowledge | `NACK_ADDR` |
-| data byte did not acknowledge | `NACK_DATA` |
-| transfer deadline expired | `TIMEOUT` |
-| stuck bus/arbitration/controller fault | `BUS` |
-| other transport failure | `OTHER` |
-
-Do not expose `esp_err_t` as the public code; retain it in
-`TransportStatus::detail` when useful.
-
-If the backend cannot distinguish address NACK from data NACK, or timeout from a
-generic failure, return the narrowest truthful result it actually exposes.
-Never infer a more specific fault from elapsed time or a short byte count alone.
-
-For physical transfers, the maintained ESP-IDF adapter maps `ESP_ERR_TIMEOUT`
-to `TIMEOUT` and other non-OK SDK results to `OTHER`, preserving the original
-`esp_err_t` in `detail`.
-It does not infer an address or data NACK phase from these generic results.
+Address-only probes are separate CLI operations. The native owner maps
+`ESP_ERR_NOT_FOUND` from `i2c_master_probe()` to `Err::I2C_NACK_ADDR`.
+The driver's `probe()` instead uses the control-byte read callback.
 
 ## Arduino Adapter Shape
 
@@ -267,13 +258,13 @@ is shorter than that fixed timeout, refuse the attempt.
 zero or short reads to `OTHER`; it does not invent a read-side NACK, timeout, or
 bus cause that the API did not provide.
 
-The ESP32 write result `2` combines address and data NACK, so the example maps
-it to `OTHER` with detail `2`; code `3`, if exposed, maps to `NACK_DATA`.
-Both example adapters accept only the exact one-byte TCA transaction shapes.
+In [Arduino-ESP32 3.3.11](https://github.com/espressif/arduino-esp32/blob/3.3.11/libraries/Wire/src/Wire.cpp#L421-L452),
+`endTransmission()` returns `2` for both `ESP_FAIL` and `ESP_ERR_NOT_FOUND`.
+For control writes, the adapter preserves this as `OTHER` with detail `2`.
+It maps code `5` to `TIMEOUT` and code `3`, if exposed, to `NACK_DATA`.
+The separate CLI address-only probe treats `2` as an address NACK.
 The Wire adapter rejects out-of-range timeouts before converting to its
-16-bit setting, and does not turn a combined request into two separately
-timed transfers. The native adapter registers its device during explicit CLI begin/retargeting,
-outside timed callbacks.
+16-bit setting. Both adapters reject combined transmit/receive requests.
 
 ## Backend Fault And Timing Limits
 
@@ -286,22 +277,24 @@ health gate or hidden retry. Production recovery should recreate the native
 controller explicitly, preserve cleanup failures, and invalidate route state.
 See the [pinned SDK implementation](https://github.com/espressif/esp-idf/blob/v5.5.5/components/esp_driver_i2c/i2c_master.c).
 
-That SDK's `i2c_master_probe()` uses 100 kHz independently of registered-device
-speed. The pinned Arduino Wire backend also uses it for address-only writes.
-Therefore scan-based route checks are 100 kHz reachability evidence; control
-read/write uses the configured clock. Qualifying downstream payload transfers
-at 400 kHz requires the target driver and a scope/logic-analyzer capture.
+`i2c_master_probe()` sets 100 kHz independently of registered-device speed in
+[ESP-IDF 5.4.4](https://github.com/espressif/esp-idf/blob/v5.4.4/components/esp_driver_i2c/i2c_master.c#L1216-L1221)
+and [5.5.5](https://github.com/espressif/esp-idf/blob/v5.5.5/components/esp_driver_i2c/i2c_master.c#L1287-L1292).
+The [Arduino Wire backend](https://github.com/espressif/arduino-esp32/blob/3.3.11/cores/esp32/esp32-hal-i2c-ng.c#L242-L255)
+also uses it for address-only writes. Scan-based checks therefore test
+reachability at 100 kHz. Control reads and writes use the configured clock.
+Qualifying downstream payload transfers at 400 kHz requires the target
+driver and a scope or logic analyzer.
 
-The core can enforce neither SDK scheduling latency nor internal lock waits.
-The example Wire backend contains unbounded mutex acquisition internally and
-lazily creates its first device handle; its configured timeout bounds the
-physical attempt, not arbitrary contention/setup overhead. Examples rely on
-sole ownership. Register handles during setup where possible, budget SDK tick
-rounding, and establish the remaining bound under faults. When an application
-has an overall operation deadline, clip each callback's timeout to its remaining
-budget and refuse expired work before I/O. That policy alone cannot bound
-unbounded SDK lock waits. Never copy the direct Wire example into a shared
-multi-task bus and claim a hard wall-clock bound.
+Both examples assume sole ownership. The
+[Wire backend](https://github.com/espressif/arduino-esp32/blob/3.3.11/cores/esp32/esp32-hal-i2c-ng.c#L221-L256)
+can wait indefinitely for a mutex and creates device handles on demand.
+The [ESP-IDF synchronous path](https://github.com/espressif/esp-idf/blob/v5.5.5/components/esp_driver_i2c/i2c_master.c#L947-L976)
+can spend a timeout waiting for the bus lock before starting the transfer
+with the same timeout. Passing the requested timeout to the SDK alone
+cannot guarantee the complete callback deadline. Prevent contention,
+register handles during setup where possible, account for tick rounding
+and scheduling, and verify the worst-case duration under faults.
 
 ## Verification
 
@@ -322,13 +315,12 @@ address-only probes and retargeting, and physical transfer counters. They
 belong to one serialized application task. The CLI owns diagnostic scheduling;
 the chip driver remains managed synchronous with a no-op `tick()`.
 `ConsoleOutput.h` supplies the examples' fixed 8 KiB output queue. Each adapter
-drains at most 64 bytes per loop with a nonblocking backend; partial writes stay
-queued, overflow is explicit, and counters saturate. This queue and its USB
-adapters are example glue, not a required product dependency.
+offers at most 64 bytes per loop to its backend. Unsent bytes stay queued
+after a partial send. The queue reports overflow and saturates its counters.
+The portable driver has no USB or queue dependency.
 
-For FieldCore-style integration, retain the project's existing bus owner,
-scheduler, and console. Reuse the command behavior and test procedures where
-useful; do not create a second controller owner by copying either standalone
-example's bus initialization. Product code should link only the portable core.
+If the application already owns the bus, scheduler and console, link only the
+portable core and keep that ownership. Copying either example's bus setup
+would create a second controller owner.
 The [CLI guide](CLI.md) documents the example callbacks' observable behavior,
 USB limits, and the distinction between physical counters and passive health.

@@ -46,6 +46,8 @@ class ArtifactTests(unittest.TestCase):
             self.assertIn("Fixture with spaces", report)
             self.assertNotIn("wrong invocation", report)
             self.assertIn("serial port was not opened", report)
+            self.assertIn("unspecified", report)
+            self.assertIn("--dry-run --output-dir", report)
             self.assertNotIn("no board", report.lower())
             self.assertTrue(all("no board" not in row["notes"].lower() for row in results["results"]))
             manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
@@ -104,12 +106,15 @@ class ArtifactTests(unittest.TestCase):
             return [hil.Result(hil.build_plan(args)[0], hil.PASS, "short excerpt", 0.25)], args.transcript
 
         with tempfile.TemporaryDirectory() as directory, patch.object(hil, "run_live", side_effect=live):
-            self.assertEqual(self.run_main(["--output-dir", directory]), 0)
+            self.assertEqual(self.run_main(["--output-dir", directory, "--target-env", "ESP-IDF S2"]), 0)
             run_dir, = Path(directory).iterdir()
             results = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
             self.assertEqual(results["firmware_version_response"], version)
             self.assertEqual(results["overall_status"], hil.PASS)
-            self.assertIn(version, (run_dir / "report.md").read_text(encoding="utf-8"))
+            report = (run_dir / "report.md").read_text(encoding="utf-8")
+            self.assertIn(version, report)
+            self.assertIn("`ESP-IDF S2`", report)
+            self.assertNotIn("--upload-port", report)
             manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["artifacts"]["transcript"]["sha256"], hil.sha256_file(run_dir / "transcript.log"))
 

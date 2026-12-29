@@ -15,10 +15,10 @@ this repository.
 5. Update public API comments and focused Markdown documentation in the same
    change.
 6. Add a concise entry under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
-7. After each completed prompt or logical block, run the relevant validation,
-   commit the scoped changes, and push the working branch to its upstream.
-   Check CI for that commit and fix failures in follow-up commits. Use a pull
-   request when the branch or repository workflow requires one.
+7. Run focused local checks, commit each coherent change and push to the
+   working branch's upstream. For major changes and releases, verify CI on
+   the exact final commit. Follow the [CI policy](AGENTS.md#ci-and-local-verification)
+   and any required pull request checks.
 
 ## Engineering Expectations
 
@@ -133,8 +133,8 @@ documented fixture and must not use `--skip-reset` for release evidence.
    `python scripts/generate_version.py set X.Y.Z`.
 2. Finalize the changelog and all affected user/API documentation.
 3. Run the complete validation above and review the package contents.
-4. Commit with subject `Release vX.Y.Z`, push the candidate, and require branch
-   CI to pass.
+4. Commit with subject `Release vX.Y.Z` and push the candidate. Verify CI for
+   every commit pushed for this release, including the exact candidate.
 5. Create and push an annotated `vX.Y.Z` tag at that exact commit; never move a
    published tag.
 6. Require tag CI to pass, then record the tag object and peeled commit SHA in

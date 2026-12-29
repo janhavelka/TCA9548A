@@ -754,7 +754,7 @@ def write_report(
         f"- Operating system: `{platform.platform()}`",
         f"- Python: `{platform.python_version()}`",
         f"- PlatformIO: `{platformio_version}`",
-        f"- Operator-supplied target environment (not verified): `{args.target_env}`",
+        f"- Target environment (unverified operator label): `{args.target_env}`",
         f"- Serial port: `{port_note}`",
         f"- Baud rate: `{args.baud}`",
         f"- Expected mux address: `0x{args.address:02X}`",
@@ -769,26 +769,11 @@ def write_report(
         "",
         *hardware_lines,
         "",
-        "## Reference And Generation Commands",
+        "## Runner invocation",
         "",
-        "```powershell",
-        "python tools\\tca9548a_hil.py --parser-self-test",
-        (
-            "python tools\\tca9548a_hil.py --dry-run --port "
-            f"{args.port} --baud {args.baud}"
-        ),
-        f".\\scripts\\pio.cmd run -e {args.target_env}",
-        (
-            f".\\scripts\\pio.cmd run -e {args.target_env} -t upload "
-            f"--upload-port {args.port}"
-        ),
-        (
-            "python tools\\tca9548a_hil.py --port "
-            f"{args.port} --baud {args.baud} --timeout-s {args.timeout_s}"
-        ),
+        "```text",
+        command_line,
         "```",
-        "",
-        f"Report generation command: `{command_line}`",
         "",
         "## Summary",
         "",
@@ -1695,7 +1680,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="RTS state set before opening; default 0 avoids a reset request")
     parser.add_argument("--address", type=parse_address, default=0x70,
                         help="expected firmware mux address; this does not reconfigure firmware")
-    parser.add_argument("--target-env", default="esp32s3dev")
+    parser.add_argument("--target-env", default="unspecified",
+                        help="optional firmware environment label for the report")
     parser.add_argument("--expect-commit", help="require this full source commit in firmware version output")
     parser.add_argument("--require-clean", action="store_true", help="require firmware to report a clean source checkout")
     parser.add_argument("--timeout-s", type=float, default=5.0)
