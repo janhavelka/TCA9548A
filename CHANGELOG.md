@@ -88,8 +88,9 @@ Entries describe changes relative to the previous release.
 - HIL rejects unbound/faulted configuration, missing mux scan results, and
   stress with no successful transfer evidence. Independent session counts
   remain valid when lifetime health counters saturate.
-- CLI contract checks now skip forward declarations when locating function
-  bodies, so a declaration cannot hide a missing implementation.
+- The CLI checker skips declarations and ignores braces and signatures in
+  comments and literals. Comments cannot supply missing commands in dispatch
+  or help.
 - RESET HIL now verifies a nonzero seed before the pulse, preventing an
   unwired RESET from passing on an already-disabled mux. Mixed stress checks
   mask values as well as transport success.
