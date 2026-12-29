@@ -31,20 +31,22 @@ PUBLIC_SURFACE = (
     "totalSuccess", "channelMaskObservation", "invalidateChannelMask",
 )
 
-# Match complete tokens first. A leftover opener signals malformed input.
-# Backslash-newline can split comment delimiters or continue a line comment.
-# It stays literal in a raw string.
+# Backslash-newline can split delimiters and escapes, but stays literal
+# inside a raw string. Match complete tokens before reporting stray openers.
+SPLICES = r"(?:\\\n)*"
+ESCAPE = rf"\\(?:\n|{SPLICES}[^\n])"
+RAW_OPENER = rf'\b(?:u{SPLICES}8{SPLICES}|[uUL]{SPLICES})?R{SPLICES}"'
 CPP_TOKEN = re.compile(
-    r'''
+    rf'''
       (?P<comment>
-        / (?:\\\n)* / (?:\\\n|[^\n])*
-      | / (?:\\\n)* \* .*? \* (?:\\\n)* /
+        / {SPLICES} / (?:\\\n|[^\n])*
+      | / {SPLICES} \* .*? \* {SPLICES} /
       )
-    | \b(?:u8|[uUL])?R"(?P<delimiter>[^()\\\s]{0,16})\(.*?\)(?P=delimiter)"
-    | "(?:\\.|[^"\\\n])*"
-    | '(?:\\.|[^'\\\n])*'
-    | \b[0-9]\w*(?:'\w+)+  # Digit separators in numeric literals.
-    | (?P<invalid>/ (?:\\\n)* \* | \b(?:u8|[uUL])?R" | ["'])
+    | {RAW_OPENER}(?P<delimiter>[^()\\\s]{{0,16}})\((?P<raw>.*?)\)(?P=delimiter)"
+    | "(?P<string>(?:{ESCAPE}|[^"\\\n])*)"
+    | '(?:{ESCAPE}|[^'\\\n])*'
+    | \b[0-9](?:[\w.]|\\\n|'{SPLICES}\w)*  # Numbers can contain digit separators.
+    | (?P<invalid>/ {SPLICES} \* | {RAW_OPENER} | ["'])
     ''',
     re.VERBOSE | re.DOTALL,
 )
@@ -89,15 +91,28 @@ def function_body(text: str, signature: str, errors: list[str]) -> str:
     return ""
 
 
+def string_literals(body: str) -> list[str]:
+    # Identifiers such as color(GREEN) cannot stand in for help text.
+    literals = []
+    for token in CPP_TOKEN.finditer(body):
+        if token["string"] is not None:
+            literals.append(token["string"].replace("\\\n", ""))
+        elif token["raw"] is not None:
+            literals.append(token["raw"])
+    return literals
+
+
 def check_commands(text: str, errors: list[str]) -> None:
     dispatch = function_body(text, "void Cli::processCommand(", errors)
     help_body = function_body(text, "void Cli::printHelp(", errors)
     if errors:
         return
+    names = set(string_literals(dispatch))
+    help_text = " ".join(string_literals(help_body))
     for command in COMMANDS:
-        if f'"{command}"' not in dispatch:
+        if command not in names:
             errors.append(f"shared dispatch missing command: {command}")
-        if re.search(rf"(?<![A-Za-z0-9_]){re.escape(command)}(?![A-Za-z0-9_])", help_body) is None:
+        if re.search(rf"(?<![A-Za-z0-9_]){re.escape(command)}(?![A-Za-z0-9_])", help_text) is None:
             errors.append(f"shared help missing command: {command}")
 
 
@@ -115,26 +130,36 @@ g" void Cli::printHelp() { unrelated(); } // )tag";
             // } in a comment \
             } still in the comment
             if (ready) { /* { */ show("}\"\\", '}', '\'', '\\', COLOR"text"); }
+            auto scale = 0x1.A'Bp+1; /* ' } { */
+            print("escaped \\
+" } {");
             helpItem("xfer_assert", "tail");
         }
         void Cli::processCommand() { unrelated(); equals(name, "xfer_assert"); }
     '''
-    body = function_body(sample, signature, errors)
-    if "show(" not in body or '"xfer_assert"' not in body or "unrelated" in body:
-        errors.append("CLI extraction regression: wrong function boundaries")
-    for tail in ("; void next() {}", "void next() {}", "{", "{ /* }", '{ " }', "{ ' }", '{ R"( }"'):
+    # Also split the raw string opener at every boundary, including the prefix.
+    for source in (sample, sample.replace('u8R"', "\\\n".join('u8R"'))):
+        body = function_body(source, signature, errors)
+        if "show(" not in body or '"xfer_assert"' not in body or "unrelated" in body:
+            errors.append("CLI extraction regression: wrong function boundaries")
+    for tail in ("; void next() {}", "void next() {}", "{", "{ /* }", '{ " }', "{ ' }",
+                 '{ R"( }"', '{ R"(tail"; }'):
         malformed = "namespace test { " + signature + ") " + tail + "\n}"
         failures: list[str] = []
         body = function_body(malformed, signature, failures)
         if body or not any(signature in error for error in failures):
             errors.append(f"CLI extraction regression: expected failure for {malformed!r}")
 
-    # Remove the command from both functions, leaving it in comments.
+    # Line splices join ordinary string contents, but stay in raw strings.
+    if string_literals('"he\\\nlp" R"(he\\\nlp)"') != ["help", "he\\\nlp"]:
+        errors.append("CLI extraction regression: wrong command text across lines")
+
+    # Leave only comments and a C++ identifier in place of command strings.
     missing: list[str] = []
-    check_commands(sample.replace('"xfer_assert"', '/* "xfer_assert" */ "removed"'), missing)
+    check_commands(sample.replace('"xfer_assert"', '/* "xfer_assert" */ xfer_assert()'), missing)
     for name in ("dispatch", "help"):
         if f"shared {name} missing command: xfer_assert" not in missing:
-            errors.append(f"CLI extraction regression: comment supplied {name} command")
+            errors.append(f"CLI extraction regression: missing {name} string went undetected")
 
 
 def main() -> int:

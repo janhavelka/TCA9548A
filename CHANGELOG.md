@@ -89,8 +89,9 @@ Entries describe changes relative to the previous release.
   stress with no successful transfer evidence. Independent session counts
   remain valid when lifetime health counters saturate.
 - The CLI checker skips declarations and ignores braces and signatures in
-  comments and literals. Comments cannot supply missing commands in dispatch
-  or help.
+  comments and literals, including escaped line breaks. It checks command
+  names in string literals so comments and C++ identifiers cannot hide
+  missing dispatch or help text.
 - RESET HIL now verifies a nonzero seed before the pulse, preventing an
   unwired RESET from passing on an already-disabled mux. Mixed stress checks
   mask values as well as transport success.
