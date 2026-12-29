@@ -160,7 +160,9 @@ static constexpr uint32_t RESET_MIN_LOW_NS = 6;
 /// RESET-to-next-START recovery time
 static constexpr uint32_t RESET_RECOVERY_NS = 0;
 
-/// Worst-case SDA-release time measured from RESET assertion (not deassertion)
+/// Maximum time from RESET assertion low to SDA high at `CL <= 100 pF` over
+/// the recommended free-air temperature range (SCPS207H section 5.8, note 2).
+/// The separate 400 pF bus limit in section 5.6 does not extend this timing.
 static constexpr uint32_t RESET_SDA_RELEASE_MAX_NS = 500;
 
 } // namespace cmd

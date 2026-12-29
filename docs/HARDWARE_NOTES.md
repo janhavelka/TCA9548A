@@ -53,9 +53,13 @@ actual board voltage, pull-ups, wiring, and device population.
   spurious resets (TI SCPA063, section 2.4).
 - Hardware RESET clears the control register and resets the internal I2C state
   machine without power-cycling the part.
-- The datasheet specifies a minimum RESET-low pulse of 6 ns and zero minimum
-  delay from RESET release to the next START condition.
-- RESET releases SDA high within 500 ns maximum after assertion.
+- SCPS207H section 5.7 specifies a 6 ns minimum RESET-low pulse and 0 ns
+  minimum recovery from release to the next START.
+- The maximum time from RESET assertion low to SDA high is 500 ns at
+  `CL <= 100 pF` over the recommended free-air temperature range (section 5.8,
+  note 2). The 400 pF limit per connected bus line (section 5.6) is separate.
+  At other loads, the owner must establish board-specific timing and ensure
+  the bus is ready within the RESET callback timeout.
 - When a downstream target holds SDA low, RESET (or a `0x00` write if the
   upstream bus is still usable) disconnects every channel and frees the
   upstream bus. It does not clear the downstream target. UM10204 section 3.1.16
@@ -66,21 +70,24 @@ actual board voltage, pull-ups, wiring, and device population.
   channel must be re-selected first or the pulses driven from a per-channel
   GPIO. That routing requirement is this library's inference from the pass-gate
   topology, not a UM10204 statement.
-- The library's explicit `hardReset()` callback is bounded by
-  `Config::resetTimeoutMs`, invalidates cached mask state before RESET, verifies
-  an exact `0x00` control byte afterward, and never reconnects a previous
-  branch.
+- The driver's `hardReset()` invalidates cached mask state before invoking the
+  callback, which must finish within `Config::resetTimeoutMs`. On callback
+  success the driver reads once to verify an exact `0x00` control byte.
+  It never reconnects a previous branch.
 - A failed RESET callback leaves mask provenance unknown. A completed read that
   observes a nonzero byte is retained as verified evidence and reported as
   `RESET_STATE_MISMATCH`.
-- A full power-cycle reset must drop `VCC` below the POR falling threshold and
-  respect the datasheet's minimum time-to-reramp requirement.
-- POR rising threshold is typically 1.2 V and 1.5 V maximum.
-- POR falling threshold is 0.8 V minimum and 1.0 V typical.
-- The `VCC_TRR` re-ramp specification requires at least 40 us between `VCC`
-  dropping below `VPORF(min)` minus 50 mV (or to GND) and ramping `VCC` back
-  up, measured at 25 C. The same table bounds the supply fall time to 1 ms to
-  100 ms and the rise time to 0.1 ms to 100 ms.
+- For a power-cycle reset, lower `VCC` below the falling POR threshold and
+  return it to operating voltage (section 7.5.6). Section 5.5 gives 0.8 V
+  minimum and 1.0 V typical for the falling threshold, and 1.2 V typical
+  and 1.5 V maximum for the rising threshold.
+- TI recommends the following supply sequence, measured at 25 °C (section
+  8.3.1, Figure 8-5 and Table 8-1, note 1). Allow 1–100 ms for the fall.
+  After `VCC` drops below `VPORF(min) - 50 mV` (0.75 V) or reaches ground,
+  wait at least 40 µs (`VCC_TRR`) before ramping back up over 0.1–100 ms.
+  Section 8 excludes application guidance from the component specification.
+  Rev. H names PCA9548A in the text introducing Table 8-1. Validate this
+  sequence on the intended TCA9548A board across its operating conditions.
 
 ## Bus Electrical Rules
 
@@ -192,18 +199,17 @@ electrically and logically safe.
 
 ## Behaviors Not Promised By This Library
 
-The reviewed TI documentation does not define these cases, so the library does
-not depend on them:
+The documented interface exposes one programmable 8-bit control byte, a
+RESET input, no interrupt output and no identity register (SCPS207H Table 4-1
+and sections 7.5.3–7.5.5). Neither an address ACK nor a control-byte read
+identifies the part.
 
-- General-call or software-reset address handling.
+The datasheet leaves these behaviors undocumented.
+
+- General-call handling or software reset.
 - Dynamic runtime re-sampling of `A0`, `A1`, or `A2`.
 - Whether the device acknowledges its address while `RESET` is held low or `VCC`
-  is below `VPORR`.
-
-The documentation is explicit that the device has none of the following, so the
-library does not expose them: interrupt or alert outputs, fault registers, ADC,
-DAC, sensor, EEPROM, or any persistent or secondary register. The single 8-bit
-control register is the entire programmable state.
+  is below the POR threshold.
 
 ## Source References
 

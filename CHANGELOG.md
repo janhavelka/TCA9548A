@@ -74,6 +74,9 @@ Entries describe changes relative to the previous release.
 
 ### Fixed
 
+- Qualified RESET timing by SDA load and distinguished TI's recommended
+  power cycle from device limits. Clarified undocumented behavior and the
+  measurements still needed for hardware qualification.
 - Stop recompiling the Arduino framework after each commit or clean/dirty
   change: `generate_version.py` also runs as a `post:` script and adds the Git
   identity to project sources only. Without the `post:` entry it warns and

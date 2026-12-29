@@ -65,12 +65,20 @@ diagnostic timestamps are supported. Retain the full-width operation deadline
 in the owner, independently of this hook.
 
 `hardReset(resetTimeoutMs, resetUser)` is an optional callback that owns the
-active-low GPIO pulse. Assert RESET low for at least 6 ns, release it, and wait
-until the 500 ns maximum propagation time from assertion has elapsed, all within
-the supplied finite timeout. Return `Err::TIMEOUT` when that bound expires
-and `Err::RESET_ERROR` for another GPIO/reset failure. `hardReset()` invokes it
-once and, only if it succeeds, performs one exact-zero verification read.
-The library never restores the previous mask.
+active-low GPIO pulse. Hold RESET low for at least 6 ns, then release it.
+Minimum recovery from release to START is 0 ns (TI SCPS207H section 5.7).
+The 500 ns maximum runs from RESET assertion low to SDA high at `CL <= 100 pF`
+over the recommended free-air temperature range (section 5.8, note 2).
+The separate 400 pF limit per connected bus line (section 5.6) does not
+extend that timing.
+
+Allow the full propagation time measured from assertion, including time
+already spent holding RESET low. For other loads, establish the timing
+on the actual board. Finish within `resetTimeoutMs` and return success only
+after RESET is complete and the bus is ready. Return `Err::TIMEOUT` on expiry
+or `Err::RESET_ERROR` for another GPIO/reset failure. `hardReset()` invokes
+the callback once and, only if it succeeds, performs one exact-zero
+verification read. The library never restores the previous mask.
 
 ## Owner Integration Pattern
 

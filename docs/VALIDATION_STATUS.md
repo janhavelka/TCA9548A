@@ -2,8 +2,9 @@
 
 ## Datasheet review
 
-The driver protocol and constants were re-reviewed on 2026-10-03 against the Texas Instruments
-TCA9548A datasheet SCPS207H (Rev. H, September 2024):
+The 2026-10-03 protocol and constants review used the Texas Instruments
+TCA9548A datasheet SCPS207H (Rev. H, September 2024). The 2026-12-29
+timing and interface review confirmed the same revision (section 10).
 
 - the strap-selected 7-bit address range is `0x70` through `0x77`;
 - the device has one 8-bit control byte and no register-address phase;
@@ -12,16 +13,22 @@ TCA9548A datasheet SCPS207H (Rev. H, September 2024):
   retains only the final byte;
 - a read returns the current control byte;
 - POR and RESET clear the control byte to `0x00`;
-- RESET is active low, requires at least 6 ns low, permits the next START with
-  zero recovery time, and releases SDA within 500 ns;
 - Standard-mode and Fast-mode operation are supported through 400 kHz, with
   minimum STOP-to-START bus-free times of 4.7 us and 1.3 us respectively;
 - eight distinct mux addresses may be simultaneously visible; this imposes no
   limit on driver objects or address reuse across isolated branches.
 
-The device has no identity register, interrupt, general-call reset, or other
-register. A successful control-byte read proves that something acknowledged
-the configured address, not the exact chip identity.
+Active-low RESET requires at least 6 ns low and has a 0 ns minimum recovery
+from release to START (section 5.7). The maximum from RESET assertion low
+to SDA high is 500 ns at `CL <= 100 pF` over the recommended free-air
+temperature range (section 5.8, note 2). The 400 pF limit per connected bus
+line is separate (section 5.6).
+
+Table 4-1 and sections 7.5.3–7.5.5 document one programmable control byte,
+a RESET input, no interrupt output and no identity register. An ACK or a
+control-byte read alone cannot identify the part. General-call handling,
+software reset, dynamic address strap resampling and ACK behavior during
+RESET or below the POR threshold are undocumented.
 
 Primary source: [TI TCA9548A datasheet SCPS207H](https://www.ti.com/lit/ds/symlink/tca9548a.pdf).
 
@@ -149,7 +156,10 @@ were used; no system-wide PATH change or new installation was made.
    install `pyserial` into the Python environment used for live runs if absent.
    Confirm `cfg` and `version`. `--address` checks the flashed configuration;
    it does not change the firmware address. No runner mode flashes firmware.
-3. On a fixture safe for the built-in one-hot and `0xA5` selections, run:
+3. Use a fixture safe for every selection, including all one-hot masks,
+   simultaneous masks `0xA5` and `0x81`, and restoration of the entry mask.
+   Check for address conflicts and combined electrical loading before running
+   any live command.
 
    ```powershell
    python tools/tca9548a_hil.py --port COM8 --address 0x70 --output-dir .pio/hil --fixture-note "PCB revision, MCU, RESET GPIO, rails, pull-ups, targets and flashed binary identity"
@@ -179,9 +189,11 @@ were used; no system-wide PATH change or new installation was made.
    usable. After a lost command boundary, cleanup is reported unverified; the
    runner does not send further blind commands.
 6. Add `--sample-count 1000 --stress-count 1000 --soak-duration-s 3600` for
-   bounded repetition on a suitable fixture. Counts are capped at 1,000 per
-   firmware stress command; soak duration is capped at one day and 86,401
-   batches, with at most one new batch per second. Each quiet batch executes
+   bounded repetition. Mixed stress and soak require a fixture safe for
+   every mask they select. The 1,000 mixed rounds above use all 256 masks.
+   Each firmware stress command is capped at 1,000 rounds. Soak is capped at
+   one day and 86,401 batches, with at most one new batch per second.
+   Each quiet batch executes
    `stress_mix 8` (all eight channels, exactly 58 successful transfers), then
    all-off readback, health and console checks. At least one complete batch
    and verified all-off cleanup are required. Prior verbosity is restored
@@ -235,13 +247,25 @@ in fixture evidence. `--skip-reset` and `--allow-not-run` are diagnostic
 exceptions, not release qualification. `--dry-run` and `--parser-self-test`
 never open a port.
 
-Before field qualification, also measure STOP separation and bus-free time, final-byte NACK,
-RESET waveform and bus release, rise times/low levels under worst permitted
-loading, cold POR versus MCU-only reboot, and recovery from a deliberately
-stuck downstream branch. Run real target payloads at the intended clock and
-repeat on each supported board/framework. Power/reset fault injection and
-analog measurements remain operator-controlled; the runner does not simulate
-them or claim that mask readback proves the physical switches moved.
+Before field qualification, collect these separate measurements on each
+supported board and framework. The runner cannot capture waveforms or inject
+faults. Mask readback alone cannot establish physical routing.
+
+- Capture SDA and SCL at the pins. Verify STOP after each mask write before
+  readback or downstream access, and controller NACK then STOP after the
+  single control byte on reads. Measure STOP to next START against the
+  bus-free minimum for the active mode (section 5.6).
+- Record the actual SDA load including probe and fixture capacitance
+  (Figure 6-2). Capture RESET low width, assertion to SDA high and release
+  to START. Check the limits above where applicable. At other loads, verify
+  board-specific release timing and bus readiness within `resetTimeoutMs`.
+- With a selected downstream branch deliberately holding SDA low, pulse
+  wired RESET. Verify upstream release and a `0x00` readback while the
+  branch remains stuck. Clear the downstream fault separately, then reselect
+  the branch and verify communication.
+- Check rise times and low levels under worst permitted loading, compare
+  cold POR with MCU-only reboot and run real target payloads at the intended
+  clock.
 
 The [CLI and endurance guide](CLI.md) adds interactive detection, staged
 configuration, physical transfer assertions, cooperative sessions, cancellation,

@@ -101,14 +101,15 @@ using I2cWriteReadFn = TransportStatus (*)(uint8_t addr,
                                            uint32_t timeoutMs, void* user);
 
 /// Optional hard-reset callback for the active-low RESET pin.
-/// Implementations must assert RESET low for at least cmd::RESET_MIN_LOW_NS,
-/// release it, and return only after RESET is complete, including the worst-case
-/// cmd::RESET_SDA_RELEASE_MAX_NS measured from assertion. The zero recovery
-/// time after release does not remove that propagation-time requirement.
-/// The callback is invoked at most once per hardReset() call and must itself
-/// have a finite, documented execution bound; the driver performs no delay or
-/// retry. Return Err::TIMEOUT
-/// when the bound expires and Err::RESET_ERROR for another GPIO/reset failure.
+/// Hold RESET low for at least cmd::RESET_MIN_LOW_NS (6 ns), then release it.
+/// The minimum recovery from release to START is 0 ns (SCPS207H section 5.7).
+/// cmd::RESET_SDA_RELEASE_MAX_NS bounds the time from RESET assertion low to
+/// SDA high only at `CL <= 100 pF` over the recommended free-air temperature
+/// range (section 5.8, note 2). For other loads, establish board-specific timing.
+/// Finish within timeoutMs and return OK only after RESET is complete and the
+/// bus is ready for verification. Document the callback's finite execution bound.
+/// hardReset() invokes it at most once and adds no delay or retry.
+/// Return Err::TIMEOUT on expiry or Err::RESET_ERROR for other reset failures.
 /// Any other non-OK code violates the callback contract and hardReset() maps it
 /// to Err::INVALID_CONFIG with the original numeric Err value in Status::detail.
 /// Valid TIMEOUT and RESET_ERROR results are returned unchanged, including the
