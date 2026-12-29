@@ -536,7 +536,6 @@ def prepare_artifacts(args: argparse.Namespace) -> dict[str, Path]:
     for path in paths.values():
         path.parent.mkdir(parents=True, exist_ok=True)
         args._artifact_handles[path.resolve()] = path.open("x", encoding="utf-8", newline="\n")
-    args._artifact_paths = paths
     return paths
 
 
@@ -863,16 +862,9 @@ def write_report(
 
 
 def dry_run(args: argparse.Namespace) -> list[Result]:
-    reason = args.not_run_reason
-    return [
-        Result(
-            step=step,
-            status=NOT_RUN,
-            observed="not executed",
-            notes=reason,
-        )
-        for step in build_plan(args)
-    ]
+    results: list[Result] = []
+    append_not_run_results(results, build_plan(args), args.not_run_reason)
+    return results
 
 
 class SerialRunner:
@@ -1266,7 +1258,6 @@ def run_soak(runner: SerialRunner, args: argparse.Namespace,
     final_console_verified = False
     final_health_verified = False
     previous_verbose = None
-    deadline = started
 
     def run(text: str, expected_mask: int | None = None) -> str:
         nonlocal command, commands, worst
@@ -1358,7 +1349,7 @@ def run_soak(runner: SerialRunner, args: argparse.Namespace,
 def append_not_run_results(
     results: list[Result], plan: list[Step], reason: str
 ) -> None:
-    """Complete an interrupted plan without duplicating finished test IDs."""
+    """Mark the unexecuted part of a plan as NOT_RUN."""
     for step in plan[len(results) :]:
         results.append(
             Result(
@@ -1497,8 +1488,7 @@ def run_live(args: argparse.Namespace) -> tuple[list[Result], Path | None]:
                             status, notes = FAIL, "configured mux address missing or different in discovery"
                     if status == PASS and step.command == "console":
                         try:
-                            current = compare_console(text, console_baseline)
-                            console_baseline = current
+                            console_baseline = compare_console(text, console_baseline)
                             notes = "console counters intact; accepted bytes do not prove terminal delivery or unobservable SDK RX loss"
                         except ValueError as exc:
                             status, notes = FAIL, str(exc)
@@ -1750,7 +1740,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--transcript", type=Path, help="new transcript file; existing files are never overwritten")
     parser.add_argument(
         "--not-run-reason",
-        default="NOT RUN: no board with TCA9548A attached to the host.",
+        default="No live hardware checks were performed.",
+        help="operator note explaining why the dry-run plan was not executed",
     )
     parser.add_argument(
         "--fixture-note",

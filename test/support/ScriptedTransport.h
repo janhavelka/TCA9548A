@@ -19,7 +19,7 @@ struct TransportCall {
   size_t rxLen = 0;
   uint32_t timeoutMs = 0;
   void* user = nullptr;
-  uint8_t txBytes[4]{};
+  uint8_t txByte = 0;
 };
 
 struct ScriptedResponse {
@@ -116,7 +116,6 @@ private:
     }
 
     TransportCall& call = _calls[_callCount++];
-    call = {};
     call.kind = kind;
     call.address = address;
     call.txWasNull = txData == nullptr;
@@ -125,11 +124,7 @@ private:
     call.rxLen = rxLen;
     call.timeoutMs = timeoutMs;
     call.user = user;
-    const size_t copyLen = txLen < sizeof(call.txBytes) ? txLen
-                                                       : sizeof(call.txBytes);
-    for (size_t i = 0; i < copyLen && txData != nullptr; ++i) {
-      call.txBytes[i] = txData[i];
-    }
+    call.txByte = txData != nullptr && txLen > 0 ? txData[0] : 0;
     return &call;
   }
 

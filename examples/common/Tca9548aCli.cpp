@@ -585,7 +585,7 @@ void Cli::start(Run kind, uint32_t count, uint32_t intervalMs) {
   if (!bus.ready || bus.receiveFaulted) { result("run", Status::Error(Err::NOT_INITIALIZED, "I2C controller unavailable")); return; }
   if ((kind == Run::SCAN || kind == Run::DISCOVER) && !_platform.probeAddress) { result("run", Status::Error(Err::UNSUPPORTED, "address probe unavailable")); return; }
   _session = Session{};
-  _session.kind = kind; _session.available = true; _session.running = true;
+  _session.kind = kind; _session.running = true;
   _session.target = count; _session.intervalMs = intervalMs;
   _session.startedMs = now(); _session.nextMs = _session.startedMs;
   _session.successBefore = _device.totalSuccess(); _session.failureBefore = _device.totalFailures();
@@ -619,16 +619,17 @@ void Cli::stop() {
 void Cli::finish() {
   _session.running = false;
   _session.endedMs = now();
-  _session.successAfter = _device.totalSuccess(); _session.failureAfter = _device.totalFailures();
   const bool success = _session.primary.ok() && _session.cleanup.ok() && !_session.cancelled;
   if (_session.kind == Run::STRESS || _session.kind == Run::MIX) {
+    const auto successAfter = _device.totalSuccess();
+    const auto failureAfter = _device.totalFailures();
     if (_session.kind == Run::MIX) print("=== stress_mix summary ===\n");
     const auto outcome = !_session.primary.ok() ? _session.primary : _session.cleanup;
     print("Stress results: completed=%lu requested=%lu status=%s safe_off=%s\n",
           static_cast<unsigned long>(_session.completed), static_cast<unsigned long>(_session.target), errorName(outcome.code), _session.cleanup.ok() ? "OK" : "FAILED");
     print("Duration: %lu ms\n", static_cast<unsigned long>(_session.endedMs - _session.startedMs));
-    print("Health delta: success=%lu failure=%lu\n", static_cast<unsigned long>(_session.successAfter - _session.successBefore), static_cast<unsigned long>(_session.failureAfter - _session.failureBefore));
-    print("Health delta saturated: %s\n", _session.successAfter == UINT32_MAX || _session.failureAfter == UINT32_MAX ? "yes" : "no");
+    print("Health delta: success=%lu failure=%lu\n", static_cast<unsigned long>(successAfter - _session.successBefore), static_cast<unsigned long>(failureAfter - _session.failureBefore));
+    print("Health delta saturated: %s\n", successAfter == UINT32_MAX || failureAfter == UINT32_MAX ? "yes" : "no");
     print("Session transfers: success=%lu failure=%lu\n", static_cast<unsigned long>(_session.transferSuccesses), static_cast<unsigned long>(_session.transferFailures));
     if (!_session.cleanup.ok()) print("  [FAIL] final safe-off was not verified\n");
   } else if (_session.kind == Run::SCAN || _session.kind == Run::DISCOVER) {
@@ -644,7 +645,7 @@ void Cli::finish() {
 }
 
 void Cli::printRunStats() {
-  if (!_session.available) { print("No diagnostic run statistics.\n"); return; }
+  if (_session.kind == Run::NONE) { print("No diagnostic run statistics.\n"); return; }
   print("Run: command=%s active=%s completed=%lu requested=%lu cancelled=%s duration_ms=%lu\n", runName(), active() ? "yes" : "no", static_cast<unsigned long>(_session.completed), static_cast<unsigned long>(_session.target), _session.cancelled ? "yes" : "no", static_cast<unsigned long>((active() ? now() : _session.endedMs) - _session.startedMs));
   result("Primary result", _session.primary);
   const bool needsCleanup = _session.kind == Run::STRESS || _session.kind == Run::MIX ||

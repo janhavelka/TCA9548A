@@ -43,6 +43,8 @@ Entries describe changes relative to the previous release.
 
 ### Changed
 
+- Removed redundant example session state, Wire error handling, test fixture
+  options and duplicate HIL bookkeeping. The public driver API is unchanged.
 - Both frameworks compile the same example-only command engine. Removed the
   superseded logging, terminal style/shell, and synchronous scanner helpers;
   reused the numeric parser. Core APIs and transport ownership are unchanged.
@@ -74,6 +76,7 @@ Entries describe changes relative to the previous release.
 
 ### Fixed
 
+- Dry-run reports no longer assume that a hardware fixture is absent.
 - Qualified RESET timing by SDA load and distinguished TI's recommended
   power cycle from device limits. Clarified undocumented behavior and the
   measurements still needed for hardware qualification.

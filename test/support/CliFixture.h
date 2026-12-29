@@ -36,16 +36,13 @@ struct CliFixture {
   uint32_t resetTimeoutSeen = 0;
   bool ready = true;
   bool receiveFaulted = false;
-  bool retireReadFailures = true;
   bool resetChangesMask = true;
   bool shapeValid = true;
   // One-based physical attempt indices; zero leaves injection disabled.
   size_t failAt = 0;
   size_t corruptReadAt = 0;
   uint8_t corruptReadValue = 0;
-  TCA9548A::TransportErr failure = TCA9548A::TransportErr::TIMEOUT;
   TCA9548A::Status prepareResult = TCA9548A::Status::Ok();
-  TCA9548A::Status resetResult = TCA9548A::Status::Ok();
 
   explicit CliFixture(bool withReset = true) {
     config.i2cWrite = write;
@@ -99,7 +96,7 @@ struct CliFixture {
   TCA9548A::TransportStatus attempt(Kind kind, uint8_t address, uint8_t value,
                                    uint32_t timeoutMs) {
     transfers.push_back({kind, address, value, timeoutMs});
-    const auto error = transfers.size() == failAt ? failure :
+    const auto error = transfers.size() == failAt ? TCA9548A::TransportErr::TIMEOUT :
         (address == strapAddress ? TCA9548A::TransportErr::OK :
                                   TCA9548A::TransportErr::NACK_ADDR);
     stats.record(kind, error == TCA9548A::TransportErr::OK);
@@ -188,7 +185,7 @@ struct CliFixture {
     if (result.ok() && rxData != nullptr) {
       rxData[0] = fixture.transfers.size() == fixture.corruptReadAt ?
           fixture.corruptReadValue : fixture.hardwareMask;
-    } else if (fixture.retireReadFailures) {
+    } else {
       fixture.receiveFaulted = true;
     }
     return result;
@@ -197,10 +194,8 @@ struct CliFixture {
     auto& fixture = *static_cast<CliFixture*>(user);
     ++fixture.resetCalls;
     fixture.resetTimeoutSeen = timeoutMs;
-    if (fixture.resetResult.ok() && fixture.resetChangesMask) {
-      fixture.hardwareMask = 0;
-    }
-    return fixture.resetResult;
+    if (fixture.resetChangesMask) fixture.hardwareMask = 0;
+    return TCA9548A::Status::Ok();
   }
 };
 

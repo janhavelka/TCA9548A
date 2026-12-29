@@ -72,7 +72,6 @@ class Cli {
   enum class Run : uint8_t { NONE, SCAN, DISCOVER, WATCH, STRESS, MIX, SWEEP, SOAK };
   struct Session {
     Run kind = Run::NONE;
-    bool available = false;
     bool running = false;
     bool cancelled = false;
     bool restoring = false;
@@ -94,8 +93,6 @@ class Cli {
     uint32_t durationMs = 0;
     uint32_t successBefore = 0;
     uint32_t failureBefore = 0;
-    uint32_t successAfter = 0;
-    uint32_t failureAfter = 0;
     uint32_t transferSuccesses = 0;
     uint32_t transferFailures = 0;
     TCA9548A::ChannelMask original{};

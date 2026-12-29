@@ -86,6 +86,14 @@ void test_short_write_completes_transaction_and_reports_failure() {
   TEST_ASSERT_EQUAL_UINT16(1, wire.timeoutSeen);
   TEST_ASSERT_EQUAL_UINT32(1, wire.endTransmissionCalls);
   TEST_ASSERT_TRUE(wire.writeStop);
+
+  // A short buffer write must not hide a failure completing the transfer.
+  wire.endResult = 5;
+  const auto timeout = transport::wireWrite(0x70, &mask, 1, 1, &wire);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(TransportErr::TIMEOUT),
+                        static_cast<int>(timeout.code));
+  TEST_ASSERT_EQUAL_INT32(5, timeout.detail);
+  TEST_ASSERT_EQUAL_UINT32(2, wire.endTransmissionCalls);
 }
 
 void test_invalid_write_arguments_never_touch_wire() {

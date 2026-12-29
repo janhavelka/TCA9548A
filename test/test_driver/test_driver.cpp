@@ -161,7 +161,7 @@ void assertWriteCall(const TransportCall& call, uint8_t value,
   TEST_ASSERT_TRUE(call.rxWasNull);
   TEST_ASSERT_EQUAL_UINT32(1, static_cast<uint32_t>(call.txLen));
   TEST_ASSERT_EQUAL_UINT32(0, static_cast<uint32_t>(call.rxLen));
-  TEST_ASSERT_EQUAL_HEX8(value, call.txBytes[0]);
+  TEST_ASSERT_EQUAL_HEX8(value, call.txByte);
   TEST_ASSERT_EQUAL_UINT32(timeoutMs, call.timeoutMs);
   TEST_ASSERT_EQUAL_PTR(&gTransport, call.user);
 }

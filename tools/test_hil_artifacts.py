@@ -46,6 +46,8 @@ class ArtifactTests(unittest.TestCase):
             self.assertIn("Fixture with spaces", report)
             self.assertNotIn("wrong invocation", report)
             self.assertIn("serial port was not opened", report)
+            self.assertNotIn("no board", report.lower())
+            self.assertTrue(all("no board" not in row["notes"].lower() for row in results["results"]))
             manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["run_id"], run_dir.name)
             self.assertEqual(manifest["overall_status"], hil.NOT_RUN)

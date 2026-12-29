@@ -17,13 +17,12 @@ static constexpr uint32_t MAX_WIRE_TIMEOUT_MS = 60000;
 
 /// Map a TwoWire::endTransmission() result to a narrow transport outcome.
 ///
-/// Arduino-ESP32 3.x collapses every NACK into 2 and never returns 3, so a
-/// result of 2 cannot identify the failed phase. Preserve it as OTHER with
-/// detail 2. Cores that expose the distinct data-NACK result 3 map exactly.
+/// Arduino-ESP32 3.3.11 maps both ESP_FAIL and ESP_ERR_NOT_FOUND to 2.
+/// Preserve that ambiguous result as OTHER with detail 2. Only a distinct
+/// result of 3 identifies a data NACK.
 inline TransportStatus mapWireResult(uint8_t result) {
   switch (result) {
     case 0: return TransportStatus::Ok();
-    case 2: return TransportStatus::Error(TransportErr::OTHER, result);
     case 3: return TransportStatus::Error(TransportErr::NACK_DATA, result);
     case 5: return TransportStatus::Error(TransportErr::TIMEOUT, result);
     default: return TransportStatus::Error(TransportErr::OTHER, result);
@@ -75,15 +74,11 @@ inline TransportStatus wireWrite(uint8_t addr, const uint8_t* data, size_t len,
   // Complete/release the Wire transaction even if buffering failed.
   const uint8_t result = wire->endTransmission(true);
 
-  if (result != 0U) {
-    return mapWireResult(result);
-  }
-  if (written != len) {
+  if (result == 0U && written != len) {
     return TransportStatus::Error(TransportErr::OTHER,
                                   static_cast<int32_t>(written));
   }
-
-  return TransportStatus::Ok();
+  return mapWireResult(result);
 }
 
 /// TCA9548A read-only callback using Wire. Accepts only one receive byte and
